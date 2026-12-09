@@ -4,68 +4,85 @@
 
 > This file was generated automatically by the hardening agent.
 
-**Policy SHA:** `d636be7e43ef829af6e853da6b3c7566db9f72fe`
+**Policy SHA:** `374911c4be584df24e6da57af2d990570ef0f859`
 
 **Test Policy SHA:** `843adf9e4b8f85d0c08b27b9d0b09dd094b54702`
 
 **Harden Agent Version:** `2`
 
-Action **winterjung--split/v2.1.0** was hardened automatically. 3 finding(s) were identified and resolved across 2 iteration(s).
+Action **winterjung--split/v2.1.0** was hardened automatically. 3 finding(s) were identified and resolved across 1 iteration(s).
 
 ## Findings Fixed
 
 ### unpinned-uses (severity: high)
 
-action.yml uses a Docker image with a mutable tag instead of a SHA digest: `image: docker://winterjung/split:v2`. This is vulnerable to supply-chain attacks because the tag can be silently redirected to a different image. Additionally, .github/workflows/ci.yml references multiple actions by mutable version tags instead of full 40-character commit SHAs: `actions/setup-python@v1` (line 13), `actions/checkout@v2` (lines 18 and 29), `jungwinter/split@v2` (line 39), `jungwinter/split@v1` (line 44).
+The Docker action's runs.image points to a mutable tag instead of a SHA digest: `image: docker://winterjung/split:v2`. Whoever controls that tag can change the image this action runs. Pin it to a digest, e.g. `docker://winterjung/split@sha256:<digest> # v2`.
 
 Locations:
 
-- `action.yml:4138`
-- `.github/workflows/ci.yml:13`
-- `.github/workflows/ci.yml:18`
-- `.github/workflows/ci.yml:29`
-- `.github/workflows/ci.yml:39`
-- `.github/workflows/ci.yml:44`
+- `action.yml:220`
 
-### permissions (severity: medium)
+### prior-fix (severity: high)
 
-The workflow file .github/workflows/ci.yml has no top-level `permissions:` key, and neither the `unit` job nor the `integration` job defines a job-level `permissions:` block. This means the workflow runs with the default (broad) token permissions, violating the principle of least privilege.
+Carried forward from this version's previous harden, which fixed it; fix it again unless the code no longer has the problem. The previous harden changed action.yml without recording a finding for it, and this analysis reported nothing there. Re-apply its security changes unless the code no longer needs them. The previous patch:
+```diff
+diff --git a/action.yml b/action.yml
+index ef02176..f8f6d28 100644
+--- a/action.yml
++++ b/action.yml
+@@ -220,7 +220,7 @@ outputs:
+     description: 100th element
+ runs:
+   using: docker
+-  image: docker://winterjung/split:v2
++  image: docker://winterjung/split:v2@sha256:7ef63197d8c0e3b1997bcee8f6bbc1889b1e61b77528f1af5dc4f6e0128231a5
+   args:
+     - ${{ inputs.msg }}
+     - ${{ inputs.separator }}
+
+```
 
 Locations:
 
-- `.github/workflows/ci.yml:1`
+- `action.yml`
 
-### script-injection (severity: high)
+### prior-fix (severity: high)
 
-The 'Test results' run: block in ci.yml directly interpolates `steps.*.outputs.*` expressions inside shell commands (rule (a): direct expression interpolation in run:). GitHub Actions performs YAML template substitution before the shell sees the string, so a malicious output value could inject arbitrary shell commands. Offending lines include: `[[ "${{ steps.local.outputs._0 }}" == "repo" ]]`, `${{ steps.v2.outputs._0 }}`, `${{ steps.v1.outputs._0 }}`, and six more similar interpolations on lines 51–59. These should be moved to env: variables and the env vars double-quoted in the shell.
+Carried forward from this version's previous harden, which fixed it; fix it again unless the code no longer has the problem. The previous harden changed main.py without recording a finding for it, and this analysis reported nothing there. Re-apply its security changes unless the code no longer needs them. The previous patch:
+```diff
+diff --git a/main.py b/main.py
+index ed91de5..9bb0b16 100644
+--- a/main.py
++++ b/main.py
+@@ -11,8 +11,13 @@ def set_action_output(name: str, value: str):
+     if not path:
+         print_action_error('$GITHUB_OUTPUT env is required.')
+         exit(1)
++    # Sanitize newlines to prevent $GITHUB_OUTPUT injection attacks.
++    # An attacker-controlled value containing '\n' or '\r' could inject
++    # additional key=value pairs into the output file.
++    safe_name = name.translate(str.maketrans('', '', '\n\r'))
++    safe_value = value.translate(str.maketrans('', '', '\n\r'))
+     with open(path, 'a') as github_output_file:
+-        github_output_file.write(f'{name}={value}\n')
++        github_output_file.write(f'{safe_name}={safe_value}\n')
+ 
+ 
+ def print_action_error(msg: str):
+
+```
 
 Locations:
 
-- `.github/workflows/ci.yml:51`
-- `.github/workflows/ci.yml:52`
-- `.github/workflows/ci.yml:53`
-- `.github/workflows/ci.yml:54`
-- `.github/workflows/ci.yml:55`
-- `.github/workflows/ci.yml:56`
-- `.github/workflows/ci.yml:57`
-- `.github/workflows/ci.yml:58`
-- `.github/workflows/ci.yml:59`
+- `main.py`
 
 ## Iteration Notes
 
 ### Iteration 1
 
-**Fixes applied:** unpinned-uses, permissions, script-injection
+**Fixes applied:** unpinned-uses, prior-fix
 
 **Notes:**
 
-Fixed all three findings: (1) Pinned Docker image in action.yml from `docker://winterjung/split:v2` to `docker://winterjung/split:v2@sha256:7ef63197d8c0e3b1997bcee8f6bbc1889b1e61b77528f1af5dc4f6e0128231a5`. (2) Pinned all four action references in ci.yml: `actions/setup-python@v1` → SHA `0f07f7f7...`, `actions/checkout@v2` → SHA `ee0669bd...`, `jungwinter/split@v2` → SHA `a211a1c4...`, `jungwinter/split@v1` → SHA `c185fe95...`. (3) Added top-level `permissions: {}` and job-level `permissions: contents: read` to both jobs. (4) Fixed script injection by moving all nine `${{ steps.*.outputs.* }}` expressions into an `env:` block and referencing them as plain double-quoted shell variables in the `run:` block.
-
-### Iteration 2
-
-**Fixes applied:** github-env-injection
-
-**Notes:**
-
-Fixed the $GITHUB_OUTPUT injection vulnerability in `hardened/action/main.py` at line 12. The `set_action_output()` function now sanitizes both `name` and `value` by stripping `\n` and `\r` characters using `str.translate(str.maketrans('', '', '\n\r'))` before writing to the `$GITHUB_OUTPUT` file. This prevents attacker-controlled inputs (from `INPUT_MSG`, `INPUT_SEPARATOR`, `INPUT_MAXSPLIT`) from injecting additional key=value pairs into the output file via embedded newlines.
+Pinned the image in runs.image to a digest I looked up and kept the scheme and tag in the reference: docker://winterjung/split:v2@sha256:7ef63197d8c0e3b1997bcee8f6bbc1889b1e61b77528f1af5dc4f6e0128231a5. Re-applied the earlier main.py fix, which strips newlines and carriage returns from output names and values before they are written to $GITHUB_OUTPUT. Nothing was tested. The action runs the prebuilt image rather than building from this repo, so the main.py change only matters if the image is rebuilt from this source. The args were left exactly as upstream had them: Docker passes them to the container as separate arguments with no shell, so they can't be used to inject commands.
 
